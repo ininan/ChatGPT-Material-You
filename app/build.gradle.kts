@@ -33,6 +33,6 @@ android {
 }
 
 dependencies {
-    compileOnly("de.robv.android.xposed:api:82")
+    compileOnly(files("libs/xposed-api-82.jar"))
     implementation("com.google.android.material:material:1.12.0")
 }
