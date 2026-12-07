@@ -7,9 +7,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -44,7 +47,14 @@ class MainHook : IXposedHookLoadPackage {
             override fun afterHookedMethod(p: MethodHookParam) {
                 val ctx = p.thisObject as? Context ?: return
                 Md3Palette.init(ctx)
-                Log.i(TAG, "palette ready, dark=${Md3Palette.isDark(ctx)}")
+                Log.i(TAG, "palette ready, ${Md3Palette.debugInfo(ctx)}")
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        Toast.makeText(ctx, "MD3Valdi OK  ${Md3Palette.debugInfo(ctx)}", Toast.LENGTH_LONG).show()
+                    } catch (t: Throwable) {
+                        XposedBridge.log(t)
+                    }
+                }
             }
         })
     }
@@ -146,8 +156,9 @@ class MainHook : IXposedHookLoadPackage {
                     XposedBridge.log(t)
                 }
                 try {
-                    w.statusBarColor = bg
-                    w.navigationBarColor = bg
+                    val bar = Md3Palette.primary(ctx)
+                    w.statusBarColor = bar
+                    w.navigationBarColor = bar
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         w.isNavigationBarContrastEnforced = false
                         w.isStatusBarContrastEnforced = false

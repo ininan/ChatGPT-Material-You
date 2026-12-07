@@ -112,6 +112,12 @@ object Md3Palette {
         return Color.HSVToColor(a, floatArrayOf(hue, 0.06f, v))
     }
 
+    fun primary(ctx: Context): Int =
+        Color.HSVToColor(floatArrayOf(hue, sat, if (isDark(ctx)) 0.78f else 0.42f))
+
+    fun debugInfo(ctx: Context): String =
+        "accent=#${Integer.toHexString(accent)} hue=${hue.toInt()} sat=${(sat * 100).toInt()} dark=${isDark(ctx)}"
+
     fun windowBackground(ctx: Context): Int =
         bg(ctx, if (isDark(ctx)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
 }
