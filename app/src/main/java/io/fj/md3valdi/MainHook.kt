@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +27,8 @@ class MainHook : IXposedHookLoadPackage {
 
     private var shapeHit = 0
     private var bgHit = 0
+    private var textHit = 0
+    private var drawableHit = 0
 
     override fun handleLoadPackage(lp: XC_LoadPackage.LoadPackageParam) {
         if (lp.packageName != TARGET) return
@@ -48,13 +51,15 @@ class MainHook : IXposedHookLoadPackage {
                 val ctx = p.thisObject as? Context ?: return
                 Md3Palette.init(ctx)
                 Log.i(TAG, "palette ready, ${Md3Palette.debugInfo(ctx)}")
-                Handler(Looper.getMainLooper()).post {
+                Handler(Looper.getMainLooper()).postDelayed({
                     try {
-                        Toast.makeText(ctx, "MD3Valdi OK  ${Md3Palette.debugInfo(ctx)}", Toast.LENGTH_LONG).show()
+                        val msg = "MD3Valdi hit bg=$bgHit draw=$drawableHit shape=$shapeHit text=$textHit"
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        Log.i(TAG, msg)
                     } catch (t: Throwable) {
                         XposedBridge.log(t)
                     }
-                }
+                }, 8000)
             }
         })
     }
@@ -66,11 +71,11 @@ class MainHook : IXposedHookLoadPackage {
                 val c = p.args.getOrNull(0) as? Int ?: return
                 if (Color.alpha(c) != 255) return
                 val v = p.thisObject as? View ?: return
+                bgHit++
                 val m = Md3Palette.bg(v.context, c)
                 if (m == c) return
                 p.args[0] = m
-                if (bgHit < 5) {
-                    bgHit++
+                if (bgHit <= 5) {
                     Log.i(TAG, "bg ${Integer.toHexString(c)} -> ${Integer.toHexString(m)}")
                 }
             }
@@ -79,11 +84,32 @@ class MainHook : IXposedHookLoadPackage {
         XposedBridge.hookAllMethods(View::class.java, "setBackground", object : XC_MethodHook() {
             override fun beforeHookedMethod(p: MethodHookParam) {
                 val v = p.thisObject as? View ?: return
-                val d = p.args.getOrNull(0) as? ColorDrawable ?: return
-                val c = d.color
-                if (Color.alpha(c) != 255) return
-                val m = Md3Palette.bg(v.context, c)
-                if (m != c) d.color = m
+                when (val d = p.args.getOrNull(0)) {
+                    is ColorDrawable -> {
+                        val c = d.color
+                        if (Color.alpha(c) != 255) return
+                        drawableHit++
+                        val m = Md3Palette.bg(v.context, c)
+                        if (m != c) d.color = m
+                    }
+                    is GradientDrawable -> {
+                        val c = try {
+                            d.color?.defaultColor ?: return
+                        } catch (t: Throwable) {
+                            return
+                        }
+                        if (Color.alpha(c) != 255) return
+                        drawableHit++
+                        val m = Md3Palette.bg(v.context, c)
+                        if (m != c) {
+                            try {
+                                d.setColor(m)
+                            } catch (t: Throwable) {
+                                XposedBridge.log(t)
+                            }
+                        }
+                    }
+                }
             }
         })
     }
@@ -94,6 +120,7 @@ class MainHook : IXposedHookLoadPackage {
                 val c = p.args.getOrNull(0) as? Int ?: return
                 if (Color.alpha(c) != 255) return
                 val v = p.thisObject as? TextView ?: return
+                textHit++
                 val m = Md3Palette.fg(v.context, c)
                 if (m != c) p.args[0] = m
             }
@@ -125,13 +152,13 @@ class MainHook : IXposedHookLoadPackage {
                     return
                 }
                 if (Color.alpha(orig) == 0) return
+                shapeHit++
                 val m = Md3Palette.bg(v.context, orig)
                 if (m == orig) return
                 try {
                     fillField.setInt(p.thisObject, m)
                     (paintField.get(p.thisObject) as? Paint)?.color = m
-                    if (shapeHit < 5) {
-                        shapeHit++
+                    if (shapeHit <= 5) {
                         Log.i(TAG, "shape ${Integer.toHexString(orig)} -> ${Integer.toHexString(m)}")
                     }
                 } catch (t: Throwable) {

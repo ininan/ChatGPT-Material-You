@@ -67,20 +67,20 @@ object Md3Palette {
         val out = if (hsv[1] < 0.12f) {
             val tone = if (dark) {
                 when {
-                    hsv[2] < 0.12f -> 0.055f
-                    hsv[2] < 0.26f -> 0.095f
-                    hsv[2] < 0.45f -> 0.135f
-                    else -> 0.175f
+                    hsv[2] < 0.12f -> 0.100f
+                    hsv[2] < 0.26f -> 0.145f
+                    hsv[2] < 0.45f -> 0.190f
+                    else -> 0.240f
                 }
             } else {
                 when {
-                    hsv[2] > 0.95f -> 0.995f
-                    hsv[2] > 0.85f -> 0.965f
-                    hsv[2] > 0.60f -> 0.930f
-                    else -> 0.895f
+                    hsv[2] > 0.95f -> 0.930f
+                    hsv[2] > 0.85f -> 0.905f
+                    hsv[2] > 0.60f -> 0.860f
+                    else -> 0.805f
                 }
             }
-            Color.HSVToColor(a, floatArrayOf(hue, if (dark) 0.09f else 0.05f, tone))
+            Color.HSVToColor(a, floatArrayOf(hue, if (dark) 0.32f else 0.24f, tone))
         } else {
             if (dark) {
                 if (hsv[2] > 0.45f) Color.HSVToColor(a, floatArrayOf(hue, sat, 0.78f))
