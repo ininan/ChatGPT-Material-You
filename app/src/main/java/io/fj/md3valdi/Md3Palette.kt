@@ -1,123 +1,73 @@
 package io.fj.md3valdi
 
-import android.content.Context
-import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
-import android.os.Build
-import android.util.SparseIntArray
 
 /**
- * Material You 取色：从系统 wallpaper 派生的 accent 生成一整套语义槽，
- * 把目标的品牌色整体迁移到这把色阶上。映射结果对输入幂等，可以反复套用。
+ * ChatGPT 的主题对象把颜色存成 Compose Color（inline value class，实参是 long，
+ * ARGB 打包在高 32 位，低 32 位是色彩空间 id，sRGB 时为 0）。
  */
 object Md3Palette {
+    private const val FALLBACK = 0xFF6750A4.toInt()
 
-    private const val FALLBACK_ACCENT = 0xFF6750A4.toInt()
+    @Volatile var accent: Int = FALLBACK
+        private set
+    @Volatile var hue: Float = 265f
+        private set
+    @Volatile var sat: Float = 0.45f
+        private set
+    @Volatile var dark: Boolean = false
+        private set
 
-    private var accent = FALLBACK_ACCENT
-    private var hue = -1f
-    private var sat = 0.45f
-    private var initialized = false
-    private var lastDark: Boolean? = null
-
-    private val cache = SparseIntArray()
-
-    fun init(ctx: Context) {
-        if (!initialized) {
-            initialized = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                for (name in arrayOf("system_accent1_200", "system_accent1_300", "system_accent1_100")) {
-                    val id = ctx.resources.getIdentifier(name, "color", "android")
-                    if (id == 0) continue
-                    val c = try {
-                        ctx.getColor(id)
-                    } catch (t: Throwable) {
-                        0
-                    }
-                    if (Color.alpha(c) != 0) {
-                        accent = c
-                        break
-                    }
-                }
-            }
-            val hsv = FloatArray(3)
-            Color.colorToHSV(accent, hsv)
-            hue = hsv[0]
-            sat = maxOf(hsv[1], 0.45f)
-        }
-        val dark = isDark(ctx)
-        if (lastDark != null && lastDark != dark) cache.clear()
-        lastDark = dark
-    }
-
-    fun isDark(ctx: Context): Boolean =
-        ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-            Configuration.UI_MODE_NIGHT_YES
-
-    /** 背景语义：灰阶按亮度进 surface 阶梯，彩色元素整体迁到 primary / primaryContainer。 */
-    fun bg(ctx: Context, orig: Int): Int {
-        val a = Color.alpha(orig)
-        if (a == 0) return orig
-        if (Color.red(orig) == 0 && Color.green(orig) == 0 && Color.blue(orig) == 0 && a == 0) return orig
-        val hit = cache.get(orig, Int.MIN_VALUE)
-        if (hit != Int.MIN_VALUE) return hit
-        val dark = isDark(ctx)
+    fun init() {
+        accent = readAccent()
         val hsv = FloatArray(3)
-        Color.colorToHSV(orig, hsv)
-        val out = if (hsv[1] < 0.12f) {
-            val tone = if (dark) {
-                when {
-                    hsv[2] < 0.12f -> 0.100f
-                    hsv[2] < 0.26f -> 0.145f
-                    hsv[2] < 0.45f -> 0.190f
-                    else -> 0.240f
-                }
-            } else {
-                when {
-                    hsv[2] > 0.95f -> 0.930f
-                    hsv[2] > 0.85f -> 0.905f
-                    hsv[2] > 0.60f -> 0.860f
-                    else -> 0.805f
-                }
-            }
-            Color.HSVToColor(a, floatArrayOf(hue, if (dark) 0.32f else 0.24f, tone))
-        } else {
-            if (dark) {
-                if (hsv[2] > 0.45f) Color.HSVToColor(a, floatArrayOf(hue, sat, 0.78f))
-                else Color.HSVToColor(a, floatArrayOf(hue, sat * 0.55f, 0.30f))
-            } else {
-                if (hsv[2] > 0.45f) Color.HSVToColor(a, floatArrayOf(hue, sat, 0.42f))
-                else Color.HSVToColor(a, floatArrayOf(hue, sat * 0.35f, 0.88f))
-            }
-        }
-        cache.put(orig, out)
-        return out
+        Color.colorToHSV(accent, hsv)
+        hue = hsv[0]
+        sat = hsv[1]
+        dark = (Resources.getSystem().configuration.uiMode and 0x30) == 0x20
     }
 
-    /** 前景语义：彩色文字（链接、按钮字）→ primary，其余保持明暗对比只染主色调。 */
-    fun fg(ctx: Context, orig: Int): Int {
-        val a = Color.alpha(orig)
-        if (a == 0) return orig
+    private fun readAccent(): Int {
+        val res = Resources.getSystem()
+        for (name in arrayOf(
+            "system_accent1_200",
+            "system_accent1_300",
+            "system_accent1_100",
+            "system_accent1_500"
+        )) {
+            val id = res.getIdentifier(name, "color", "android")
+            if (id == 0) continue
+            val c = try {
+                res.getColor(id, null)
+            } catch (t: Throwable) {
+                continue
+            }
+            if ((c ushr 24) != 0) return c
+        }
+        return FALLBACK
+    }
+
+    /** 灰阶只加色调，彩色整体迁到取色 hue；红色保留给错误态。映射幂等。 */
+    fun map(argb: Int): Int {
+        val a = argb ushr 24
+        if (a == 0) return argb
         val hsv = FloatArray(3)
-        Color.colorToHSV(orig, hsv)
-        val dark = isDark(ctx)
-        if (hsv[1] >= 0.12f) {
-            return Color.HSVToColor(a, floatArrayOf(hue, sat, if (dark) 0.80f else 0.40f))
-        }
-        val v = if (dark) {
-            if (hsv[2] > 0.50f) 0.92f else 0.72f
+        Color.colorToHSV(argb, hsv)
+        var h = hsv[0]
+        var s = hsv[1]
+        val v = hsv[2]
+        if (s < 0.12f) {
+            h = hue
+            s = if (dark) 0.10f else 0.06f
         } else {
-            if (hsv[2] < 0.50f) 0.12f else 0.42f
+            if (h < 20f || h > 340f) return argb
+            h = hue
+            if (s < 0.35f) s = 0.35f
         }
-        return Color.HSVToColor(a, floatArrayOf(hue, 0.06f, v))
+        return Color.HSVToColor(a, floatArrayOf(h, s, v))
     }
 
-    fun primary(ctx: Context): Int =
-        Color.HSVToColor(floatArrayOf(hue, sat, if (isDark(ctx)) 0.78f else 0.42f))
-
-    fun debugInfo(ctx: Context): String =
-        "accent=#${Integer.toHexString(accent)} hue=${hue.toInt()} sat=${(sat * 100).toInt()} dark=${isDark(ctx)}"
-
-    fun windowBackground(ctx: Context): Int =
-        bg(ctx, if (isDark(ctx)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+    fun debug(): String =
+        "accent=#${Integer.toHexString(accent)} hue=${hue.toInt()} sat=${(sat * 100).toInt()} dark=$dark"
 }
