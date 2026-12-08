@@ -181,7 +181,12 @@ object Palette {
         Color.colorToHSV(argb, hsv)
         val v = hsv[2]
         val s = hsv[1]
-        if (s >= 0.20f) return argb
+        if (s >= 0.20f) {
+            // 彩色元素（按钮、强调块、标签）：深色 -> primary，浅色 -> primaryContainer。
+            // 红色保留给错误态。
+            if (hsv[0] < 20f || hsv[0] > 345f) return argb
+            return pack(a, if (v < 0.55f) primary else primaryContainer)
+        }
         val out = if (!dark) {
             when {
                 v >= 0.99f -> surfaceLowest

@@ -33,6 +33,10 @@ class MainHook : IXposedHookLoadPackage {
 
     private val drawableFields = ConcurrentHashMap<Class<*>, Array<Field>>()
     private var toasted = false
+    @Volatile private var textHits = 0
+    @Volatile private var shapeHits = 0
+    @Volatile private var drawHits = 0
+    @Volatile private var drawCalls = 0
 
     override fun handleLoadPackage(lp: XC_LoadPackage.LoadPackageParam) {
         if (lp.packageName != TARGET) return
@@ -43,9 +47,17 @@ class MainHook : IXposedHookLoadPackage {
             hookShapeView(lp.classLoader)
             hookBackground()
             hookActivity()
+            installSelfCheck()
         } catch (t: Throwable) {
             XposedBridge.log(t)
         }
+    }
+
+    /** 未收到任何活动时，主线程延迟自检，把加载状态明确吐出来。 */
+    private fun installSelfCheck() {
+        Handler(Looper.getMainLooper()).postDelayed({
+            XposedBridge.log("$TAG: selfcheck text=$textHits shape=$shapeHits draw=$drawHits/$drawCalls")
+        }, 20000)
     }
 
     /** 文本颜色：Valdi 的 TextViewHelper 直接调用 TextView.setTextColor(int)。 */
@@ -58,6 +70,7 @@ class MainHook : IXposedHookLoadPackage {
                     val arg = param.args.firstOrNull() ?: return
                     if (arg is Int) {
                         param.args[0] = Palette.mapText(arg)
+                        textHits++
                     }
                 }
             }
@@ -86,12 +99,14 @@ class MainHook : IXposedHookLoadPackage {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val arg = param.args.firstOrNull() as? Int ?: return
                 param.args[0] = Palette.mapSurface(arg)
+                shapeHits++
             }
         })
         XposedBridge.hookAllMethods(cls, "setStrokeColor", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val arg = param.args.firstOrNull() as? Int ?: return
                 param.args[0] = Palette.mapStroke(arg)
+                shapeHits++
             }
         })
     }
@@ -110,6 +125,7 @@ class MainHook : IXposedHookLoadPackage {
         XposedBridge.hookAllMethods(View::class.java, "draw", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val v = param.thisObject as? View ?: return
+                drawCalls++
                 val bg = try {
                     v.background
                 } catch (t: Throwable) {
@@ -122,17 +138,22 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun recolorDrawable(bg: Drawable) {
         val fields = valdiColorFields(bg.javaClass) ?: return
+        var hit = false
         for (f in fields) {
             try {
                 val v = f.getInt(bg)
                 if (v <= 0xFFFF) continue
                 if ((v ushr 24) == 0) continue
                 val mapped = Palette.mapSurface(v)
-                if (mapped != v) f.setInt(bg, mapped)
+                if (mapped != v) {
+                    f.setInt(bg, mapped)
+                    hit = true
+                }
             } catch (t: Throwable) {
                 // 单个字段失败不影响其它字段
             }
         }
+        if (hit) drawHits++
     }
 
     /**
@@ -176,7 +197,7 @@ class MainHook : IXposedHookLoadPackage {
             n.startsWith("java.") || n.startsWith("kotlin.")
     }
 
-    /** 系统栏配色与深色图标。 */
+    /** 系统栏配色与深色图标。状态栏强制用 primary，是模块是否生效最直观的标记。 */
     private fun hookActivity() {
         XposedBridge.hookAllMethods(Activity::class.java, "onResume", object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
@@ -184,7 +205,7 @@ class MainHook : IXposedHookLoadPackage {
                 try {
                     Palette.refresh(a.resources)
                     val w = a.window ?: return
-                    w.statusBarColor = Palette.surface
+                    w.statusBarColor = Palette.primary
                     if (Build.VERSION.SDK_INT >= 26) w.navigationBarColor = Palette.surface
                     val light = !Palette.dark
                     if (Build.VERSION.SDK_INT >= 30) {
@@ -212,11 +233,11 @@ class MainHook : IXposedHookLoadPackage {
             try {
                 Toast.makeText(
                     a,
-                    "MD3 主题已应用 · ${if (Palette.dark) "深色" else "浅色"}",
-                    Toast.LENGTH_SHORT
+                    "MD3Valdi 已加载 · 文本$textHits 形状$shapeHits 背景$drawHits/$drawCalls",
+                    Toast.LENGTH_LONG
                 ).show()
             } catch (t: Throwable) {
             }
-        }, 1500)
+        }, 2500)
     }
 }
