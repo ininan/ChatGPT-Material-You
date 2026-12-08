@@ -1,6 +1,7 @@
 package io.fj.md3valdi
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -32,11 +33,13 @@ private const val TARGET = "com.openai.chatgpt"
 class MainHook : IXposedHookLoadPackage {
 
     private val drawableFields = ConcurrentHashMap<Class<*>, Array<Field>>()
-    private val decks = java.util.WeakHashMap<Activity, ViewDeck>()
-    @Volatile private var lastDeck: ViewDeck? = null
+    private val paintCache = ConcurrentHashMap<Int, Int>(1024)
+    private val radiusPx: Float = 16f * android.content.res.Resources.getSystem().displayMetrics.density
     private var toasted = false
     @Volatile private var textHits = 0
     @Volatile private var shapeHits = 0
+    @Volatile private var paintHits = 0
+    @Volatile private var canvasHits = 0
     @Volatile private var drawHits = 0
     @Volatile private var drawCalls = 0
 
@@ -48,6 +51,8 @@ class MainHook : IXposedHookLoadPackage {
             hookText()
             hookShapeView(lp.classLoader)
             hookBackground()
+            hookPaint()
+            hookCanvas()
             hookActivity()
             installSelfCheck()
         } catch (t: Throwable) {
@@ -60,6 +65,53 @@ class MainHook : IXposedHookLoadPackage {
         Handler(Looper.getMainLooper()).postDelayed({
             XposedBridge.log("$TAG: selfcheck text=$textHits shape=$shapeHits draw=$drawHits/$drawCalls")
         }, 20000)
+    }
+
+    /**
+     * 真正的兜底入口：Valdi 在单个 View 上用 Canvas 绘制整个界面，
+     * 所有颜色最终都经过 Paint.setColor。这里按亮度保真、色相统一的方式重算。
+     */
+    private fun hookPaint() {
+        XposedBridge.hookAllMethods(Paint::class.java, "setColor", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val arg = param.args[0] as? Int ?: return
+                val cached = paintCache[arg]
+                val mapped = if (cached != null) cached else {
+                    val m = Palette.mapPaint(arg)
+                    if (paintCache.size > 8192) paintCache.clear()
+                    paintCache[arg] = m
+                    m
+                }
+                if (mapped != arg) {
+                    param.args[0] = mapped
+                    paintHits++
+                }
+            }
+        })
+    }
+
+    /** 圆角矩形统一到 MD3 形状半径。Valdi 画卡片/按钮底板都走这里。 */
+    private fun hookCanvas() {
+        XposedBridge.hookAllMethods(Canvas::class.java, "drawRoundRect", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val r = radiusPx
+                if (r <= 0f) return
+                try {
+                    when (param.args.size) {
+                        4 -> {
+                            param.args[1] = r
+                            param.args[2] = r
+                        }
+                        7 -> {
+                            param.args[4] = r
+                            param.args[5] = r
+                        }
+                    }
+                    canvasHits++
+                } catch (t: Throwable) {
+                }
+            }
+        })
     }
 
     /** 文本颜色：Valdi 的 TextViewHelper 直接调用 TextView.setTextColor(int)。 */
@@ -222,11 +274,6 @@ class MainHook : IXposedHookLoadPackage {
                                 if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
                         }
                     }
-                    val deck = decks[a] ?: ViewDeck(a).also {
-                        decks[a] = it
-                        it.start()
-                    }
-                    lastDeck = deck
                     toastOnce(a)
                 } catch (t: Throwable) {
                     XposedBridge.log(t)
@@ -242,8 +289,7 @@ class MainHook : IXposedHookLoadPackage {
             try {
                 Toast.makeText(
                     a,
-                    "MD3Valdi 已加载 · 视图${lastDeck?.restyled ?: 0} 改色${lastDeck?.touchedDrawables ?: 0} " +
-                        "命中 文本$textHits 形状$shapeHits",
+                    "MD3Valdi 已加载 · 绘制命中 $paintHits · 圆角 $canvasHits",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (t: Throwable) {

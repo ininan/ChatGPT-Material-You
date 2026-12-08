@@ -151,6 +151,28 @@ object Palette {
     /** 描边：中性 -> outline，彩色 -> primary。 */
     fun mapStroke(argb: Int): Int = cached(argb, STROKE)
 
+    /**
+     * 绘制层映射：ChatGPT 的界面由 Valdi 在单个 View 上用 Canvas 绘制，
+     * 没有原生子 View，所以只能从 Paint 入口改色。
+     * 保持原亮度、把色相统一到 accent、压低中性色饱和度 —— 对比度不变，整体染上 MD3 主色。
+     */
+    fun mapPaint(argb: Int): Int {
+        val a = argb ushr 24
+        if (a == 0) return argb
+        return try {
+            val hsv = FloatArray(3)
+            Color.colorToHSV(argb, hsv)
+            val v = hsv[2]
+            val s = hsv[1]
+            // 红色留给错误/警示语义，不被主题色覆盖
+            if (s > 0.30f && (hsv[0] < 20f || hsv[0] > 345f)) return argb
+            val ns = if (s < 0.15f) (if (dark) 0.06f else 0.035f) else s.coerceAtMost(0.75f)
+            pack(a, Color.HSVToColor(floatArrayOf(hue, ns, v)))
+        } catch (t: Throwable) {
+            argb
+        }
+    }
+
     private fun cached(argb: Int, role: Int): Int {
         val key = argb xor (role shl 26)
         seen[key]?.let { return it }
