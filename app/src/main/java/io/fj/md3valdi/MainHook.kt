@@ -90,28 +90,43 @@ class MainHook : IXposedHookLoadPackage {
         })
     }
 
-    /** 圆角矩形统一到 MD3 形状半径。Valdi 画卡片/按钮底板都走这里。 */
+    /** 圆角矩形统一到 MD3 形状规则：按元素最小边选 8 / 12 / 16 dp。Valdi 画卡片、按钮、输入框都走这里。 */
     private fun hookCanvas() {
         XposedBridge.hookAllMethods(Canvas::class.java, "drawRoundRect", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
-                val r = radiusPx
-                if (r <= 0f) return
                 try {
-                    when (param.args.size) {
-                        4 -> {
-                            param.args[1] = r
-                            param.args[2] = r
-                        }
-                        7 -> {
-                            param.args[4] = r
-                            param.args[5] = r
-                        }
+                    val args = param.args
+                    if (args.size == 4) {
+                        val rect = args[0] as? android.graphics.RectF ?: return
+                        val r = md3Radius(rect.width(), rect.height())
+                        args[1] = r
+                        args[2] = r
+                        canvasHits++
+                    } else if (args.size == 7) {
+                        val l = args[0] as? Float ?: return
+                        val t = args[1] as? Float ?: return
+                        val rt = args[2] as? Float ?: return
+                        val b = args[3] as? Float ?: return
+                        val r = md3Radius(Math.abs(rt - l), Math.abs(b - t))
+                        args[4] = r
+                        args[5] = r
+                        canvasHits++
                     }
-                    canvasHits++
                 } catch (t: Throwable) {
                 }
             }
         })
+    }
+
+    /** MD3 形状比例：小控件 8dp、中等 12dp、大容器 16dp。 */
+    private fun md3Radius(w: Float, h: Float): Float {
+        val min = if (w < h) w else h
+        val dp = radiusPx / 16f
+        return when {
+            min < 40f * dp -> 8f * dp
+            min < 120f * dp -> 12f * dp
+            else -> 16f * dp
+        }
     }
 
     /** 文本颜色：Valdi 的 TextViewHelper 直接调用 TextView.setTextColor(int)。 */
@@ -289,7 +304,10 @@ class MainHook : IXposedHookLoadPackage {
             try {
                 Toast.makeText(
                     a,
-                    "MD3Valdi 已加载 · 绘制命中 $paintHits · 圆角 $canvasHits",
+                    if (paintHits == 0 && canvasHits == 0)
+                        "MD3Valdi 已加载 · 绘制层未命中（界面可能不走 Canvas）"
+                    else
+                        "MD3Valdi 已加载 · 绘制命中 $paintHits · 圆角 $canvasHits",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (t: Throwable) {
