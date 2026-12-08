@@ -42,6 +42,11 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var canvasHits = 0
     @Volatile private var drawHits = 0
     @Volatile private var drawCalls = 0
+    @Volatile private var shaderHits = 0
+    @Volatile private var rectHits = 0
+    @Volatile private var pathHits = 0
+    @Volatile private var fillHits = 0
+    @Volatile private var textPaintHits = 0
 
     override fun handleLoadPackage(lp: XC_LoadPackage.LoadPackageParam) {
         if (lp.packageName != TARGET) return
@@ -52,6 +57,7 @@ class MainHook : IXposedHookLoadPackage {
             hookShapeView(lp.classLoader)
             hookBackground()
             hookPaint()
+            hookDrawStats()
             hookCanvas()
             hookActivity()
             installSelfCheck()
@@ -86,6 +92,42 @@ class MainHook : IXposedHookLoadPackage {
                     param.args[0] = mapped
                     paintHits++
                 }
+            }
+        })
+        // 递变/位图着色：颜色不走 setColor，只能挂 ColorFilter 兜一层
+        XposedBridge.hookAllMethods(Paint::class.java, "setShader", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                shaderHits++
+            }
+        })
+    }
+
+    /** 统计各种绘制出口，定位 Valdi 到底用什么方式上色。 */
+    private fun hookDrawStats() {
+        val c = Canvas::class.java
+        XposedBridge.hookAllMethods(c, "drawRect", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                rectHits++
+            }
+        })
+        XposedBridge.hookAllMethods(c, "drawPath", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                pathHits++
+            }
+        })
+        XposedBridge.hookAllMethods(c, "drawColor", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val arg = param.args[0] as? Int ?: return
+                val mapped = Palette.mapPaint(arg)
+                if (mapped != arg) {
+                    param.args[0] = mapped
+                    fillHits++
+                }
+            }
+        })
+        XposedBridge.hookAllMethods(c, "drawText", object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                textPaintHits++
             }
         })
     }
@@ -304,10 +346,7 @@ class MainHook : IXposedHookLoadPackage {
             try {
                 Toast.makeText(
                     a,
-                    if (paintHits == 0 && canvasHits == 0)
-                        "MD3Valdi 已加载 · 绘制层未命中（界面可能不走 Canvas）"
-                    else
-                        "MD3Valdi 已加载 · 绘制命中 $paintHits · 圆角 $canvasHits",
+                    "改色$paintHits 填充$fillHits 矩形$rectHits 路径$pathHits 文字$textPaintHits 渐变$shaderHits",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (t: Throwable) {
