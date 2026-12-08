@@ -32,6 +32,8 @@ private const val TARGET = "com.openai.chatgpt"
 class MainHook : IXposedHookLoadPackage {
 
     private val drawableFields = ConcurrentHashMap<Class<*>, Array<Field>>()
+    private val decks = java.util.WeakHashMap<Activity, ViewDeck>()
+    @Volatile private var lastDeck: ViewDeck? = null
     private var toasted = false
     @Volatile private var textHits = 0
     @Volatile private var shapeHits = 0
@@ -204,20 +206,27 @@ class MainHook : IXposedHookLoadPackage {
                 val a = param.thisObject as? Activity ?: return
                 try {
                     Palette.refresh(a.resources)
-                    val w = a.window ?: return
-                    w.statusBarColor = Palette.primary
-                    if (Build.VERSION.SDK_INT >= 26) w.navigationBarColor = Palette.surface
-                    val light = !Palette.dark
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        w.insetsController?.setSystemBarsAppearance(
-                            if (light) 8 or 16 else 0,
-                            8 or 16
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        a.window.decorView.systemUiVisibility =
-                            if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+                    val w = a.window
+                    if (w != null) {
+                        w.statusBarColor = Palette.primary
+                        if (Build.VERSION.SDK_INT >= 26) w.navigationBarColor = Palette.surface
+                        val light = !Palette.dark
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            w.insetsController?.setSystemBarsAppearance(
+                                if (light) 8 or 16 else 0,
+                                8 or 16
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            a.window.decorView.systemUiVisibility =
+                                if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+                        }
                     }
+                    val deck = decks[a] ?: ViewDeck(a).also {
+                        decks[a] = it
+                        it.start()
+                    }
+                    lastDeck = deck
                     toastOnce(a)
                 } catch (t: Throwable) {
                     XposedBridge.log(t)
@@ -233,11 +242,12 @@ class MainHook : IXposedHookLoadPackage {
             try {
                 Toast.makeText(
                     a,
-                    "MD3Valdi 已加载 · 文本$textHits 形状$shapeHits 背景$drawHits/$drawCalls",
+                    "MD3Valdi 已加载 · 视图${lastDeck?.restyled ?: 0} 改色${lastDeck?.touchedDrawables ?: 0} " +
+                        "命中 文本$textHits 形状$shapeHits",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (t: Throwable) {
             }
-        }, 2500)
+        }, 4000)
     }
 }
